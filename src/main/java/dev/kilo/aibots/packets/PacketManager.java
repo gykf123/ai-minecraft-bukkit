@@ -130,7 +130,10 @@ public final class PacketManager implements Listener {
                 com.google.common.collect.ArrayListMultimap.create();
         mm.put("textures", new com.comphenix.protocol.wrappers.WrappedSignedProperty(
                 "textures", profile.value(), profile.signature()));
-        return new WrappedGameProfile(profile.uuid(), profile.name(), mm);
+        // compiled against ProtocolLib 5.3 (no Multimap constructor), run on 5.5+ which has it
+        java.lang.reflect.Constructor<WrappedGameProfile> ctor = WrappedGameProfile.class
+                .getConstructor(UUID.class, String.class, com.google.common.collect.Multimap.class);
+        return ctor.newInstance(profile.uuid(), profile.name(), mm);
     }
 
     private void forceRender(Player viewer, Player body) {
