@@ -128,14 +128,14 @@ public final class PacketManager implements Listener {
     private void applyTextures(WrappedGameProfile wgp, PlayerProfileSnapshot profile) throws Exception {
         if (!profile.hasTextures()) return;
         Object handle = wgp.getHandle();
-        Object props = handle.getClass().getMethod("getProperties").invoke(handle);
-        Class<?> propertyClass = Class.forName("com.mojang.authlib.Property");
+        Object props = dev.kilo.aibots.nms.FakePlayer.getProfileProperties(handle.getClass(), handle);
+        Class<?> propertyClass = dev.kilo.aibots.nms.FakePlayer.findPropertyClass();
         Object prop = profile.signature() != null
                 ? propertyClass.getConstructor(String.class, String.class, String.class)
                         .newInstance("textures", profile.value(), profile.signature())
                 : propertyClass.getConstructor(String.class, String.class)
                         .newInstance("textures", profile.value());
-        props.getClass().getMethod("put", Object.class, Object.class).invoke(props, "textures", prop);
+        dev.kilo.aibots.nms.FakePlayer.putProperty(props, "textures", prop);
     }
 
     private void forceRender(Player viewer, Player body) {

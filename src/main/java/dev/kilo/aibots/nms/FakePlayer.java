@@ -401,14 +401,50 @@ public final class FakePlayer {
 
     private static void injectSkin(Class<?> gameProfileClass, Object profile, String[] tex)
             throws ReflectiveOperationException {
-        Class<?> propertyClass = Class.forName("com.mojang.authlib.Property");
+        Class<?> propertyClass = findPropertyClass();
         Object property = tex[1] != null
                 ? propertyClass.getConstructor(String.class, String.class, String.class)
                         .newInstance("textures", tex[0], tex[1])
                 : propertyClass.getConstructor(String.class, String.class)
                         .newInstance("textures", tex[0]);
-        Object properties = gameProfileClass.getMethod("getProperties").invoke(profile);
-        properties.getClass().getMethod("put", Object.class, Object.class).invoke(properties, "textures", property);
+        Object properties = getProfileProperties(gameProfileClass, profile);
+        putProperty(properties, "textures", property);
+    }
+
+    /** Authlib 10 (Paper 26.3) moved Property to ...properties.Property; older builds used top-level. */
+    public static Class<?> findPropertyClass() throws ClassNotFoundException {
+        for (String name : new String[]{"com.mojang.authlib.properties.Property", "com.mojang.authlib.Property"}) {
+            try {
+                return Class.forName(name);
+            } catch (ClassNotFoundException ignored) {
+            }
+        }
+        throw new ClassNotFoundException("com.mojang.authlib.properties.Property");
+    }
+
+    /** Authlib 10 GameProfile is a record exposing properties(); older builds had getProperties(). */
+    public static Object getProfileProperties(Class<?> gameProfileClass, Object profile)
+            throws ReflectiveOperationException {
+        for (String name : new String[]{"properties", "getProperties"}) {
+            try {
+                return gameProfileClass.getMethod(name).invoke(profile);
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        throw new NoSuchMethodException("GameProfile.properties()/getProperties()");
+    }
+
+    /** PropertyMap extends ForwardingMultimap; put signature may be erased (Object,Object) or typed. */
+    public static void putProperty(Object properties, String key, Object property)
+            throws ReflectiveOperationException {
+        for (Method m : properties.getClass().getMethods()) {
+            if (m.getName().equals("put") && m.getParameterCount() == 2) {
+                m.setAccessible(true);
+                m.invoke(properties, key, property);
+                return;
+            }
+        }
+        throw new NoSuchMethodException("PropertyMap.put");
     }
 
     private static Method findMethod(Class<?> clazz, String name, Class<?>... params) {
