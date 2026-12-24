@@ -67,12 +67,8 @@ public final class FakePlayer {
             // MC usernames are hard-capped at 16 chars by the protocol - an oversized
             // name crashes EVERY client that receives this bot's info packet
             String safeName = name.length() > 16 ? name.substring(0, 16) : name;
-            Object profile = gameProfileClass.getConstructor(UUID.class, String.class)
-                    .newInstance(UUID.randomUUID(), safeName);
-
-            if (skinTextures != null && skinTextures.length >= 2 && skinTextures[0] != null) {
-                injectSkin(gameProfileClass, profile, skinTextures);
-            }
+            Object profile = createProfile(gameProfileClass, UUID.randomUUID(), safeName,
+                    (skinTextures != null && skinTextures.length >= 2 && skinTextures[0] != null) ? skinTextures : null);
 
             Constructor<?> ctor = null;
             for (Constructor<?> c : serverPlayerClass.getDeclaredConstructors()) {
@@ -400,6 +396,43 @@ public final class FakePlayer {
             bukkit().remove();
         } catch (Throwable ignored) {
         }
+    }
+
+
+    /**
+     * Builds a GameProfile. Authlib 10 (Paper 26.3) makes GameProfile/PropertyMap immutable,
+     * so textures must be supplied through the (UUID, String, PropertyMap) constructor.
+     */
+    private static Object createProfile(Class<?> gameProfileClass, UUID id, String name, String[] tex)
+            throws ReflectiveOperationException {
+        if (tex != null) {
+            for (Constructor<?> c : gameProfileClass.getConstructors()) {
+                Class<?>[] p = c.getParameterTypes();
+                if (p.length == 3 && p[0] == UUID.class && p[1] == String.class) {
+                    Class<?> propClass = findPropertyClass();
+                    Object prop = tex[1] != null
+                            ? propClass.getConstructor(String.class, String.class, String.class)
+                                    .newInstance("textures", tex[0], tex[1])
+                            : propClass.getConstructor(String.class, String.class)
+                                    .newInstance("textures", tex[0]);
+                    Object multi = Class.forName("com.google.common.collect.ArrayListMultimap")
+                            .getMethod("create").invoke(null);
+                    java.lang.reflect.Method put = null;
+                    for (Method m : multi.getClass().getMethods()) {
+                        if (m.getName().equals("put") && m.getParameterCount() == 2) {
+                            put = m;
+                            break;
+                        }
+                    }
+                    if (put == null) throw new NoSuchMethodException("Multimap.put");
+                    put.invoke(multi, "textures", prop);
+                    Class<?> multimap = Class.forName("com.google.common.collect.Multimap");
+                    Object map = p[2].getConstructor(multimap).newInstance(multi);
+                    return c.newInstance(id, name, map);
+                }
+            }
+        }
+        return gameProfileClass.getConstructor(UUID.class, String.class).newInstance(id, name);
     }
 
     private static void injectSkin(Class<?> gameProfileClass, Object profile, String[] tex)

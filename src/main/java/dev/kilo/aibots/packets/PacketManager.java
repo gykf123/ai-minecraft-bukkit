@@ -109,8 +109,7 @@ public final class PacketManager implements Listener {
                     java.util.EnumSet.of(EnumWrappers.PlayerInfoAction.ADD_PLAYER);
             packet.getPlayerInfoActions().write(0, actions);
 
-            WrappedGameProfile wgp = new WrappedGameProfile(profile.uuid(), profile.name());
-            applyTextures(wgp, profile);
+            WrappedGameProfile wgp = applyTextures(profile);
 
             List<PlayerInfoData> dataAsList = new ArrayList<>();
             dataAsList.add(new PlayerInfoData(wgp, 30,
@@ -125,17 +124,13 @@ public final class PacketManager implements Listener {
         }
     }
 
-    private void applyTextures(WrappedGameProfile wgp, PlayerProfileSnapshot profile) throws Exception {
-        if (!profile.hasTextures()) return;
-        Object handle = wgp.getHandle();
-        Object props = dev.kilo.aibots.nms.FakePlayer.getProfileProperties(handle.getClass(), handle);
-        Class<?> propertyClass = dev.kilo.aibots.nms.FakePlayer.findPropertyClass();
-        Object prop = profile.signature() != null
-                ? propertyClass.getConstructor(String.class, String.class, String.class)
-                        .newInstance("textures", profile.value(), profile.signature())
-                : propertyClass.getConstructor(String.class, String.class)
-                        .newInstance("textures", profile.value());
-        dev.kilo.aibots.nms.FakePlayer.putProperty(props, "textures", prop);
+    private WrappedGameProfile applyTextures(PlayerProfileSnapshot profile) throws Exception {
+        if (!profile.hasTextures()) return new WrappedGameProfile(profile.uuid(), profile.name());
+        com.google.common.collect.Multimap<String, com.comphenix.protocol.wrappers.WrappedSignedProperty> mm =
+                com.google.common.collect.ArrayListMultimap.create();
+        mm.put("textures", new com.comphenix.protocol.wrappers.WrappedSignedProperty(
+                "textures", profile.value(), profile.signature()));
+        return new WrappedGameProfile(profile.uuid(), profile.name(), mm);
     }
 
     private void forceRender(Player viewer, Player body) {
