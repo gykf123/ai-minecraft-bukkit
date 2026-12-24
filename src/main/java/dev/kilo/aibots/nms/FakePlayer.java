@@ -204,7 +204,10 @@ public final class FakePlayer {
     }
 
     private static void getLoggerStatic(Exception e) {
-        org.bukkit.Bukkit.getLogger().severe("[AIBots] Fake players unsupported on this server build: " + e);
+        Throwable t = e;
+        if (e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null) t = e.getCause();
+        org.bukkit.Bukkit.getLogger().severe("[AIBots] Fake players unsupported on this server build: " + t);
+        t.printStackTrace();
     }
 
     /**
