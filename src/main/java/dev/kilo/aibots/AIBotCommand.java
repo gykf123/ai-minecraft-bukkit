@@ -201,7 +201,7 @@ public final class AIBotCommand implements TabExecutor {
                     if (err != null) {
                         sender.sendMessage(Component.text("[AIBots] FAILED: " + err.getMessage(), NamedTextColor.RED));
                     } else {
-                        sender.sendMessage(Component.text("[AIBots] Reply: " + reply, NamedTextColor.GREEN));
+                        sender.sendMessage(Component.text("[AIBots] Reply: " + (reply == null ? "" : reply.content()), NamedTextColor.GREEN));
                     }
                 }));
     }

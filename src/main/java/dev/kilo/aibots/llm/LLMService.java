@@ -45,6 +45,10 @@ public final class LLMService {
     public record Message(String role, String content) {
     }
 
+    /** content = 可执行回复，reasoning = 模型返回的思考内容（可能为 null）。 */
+    public record Reply(String content, String reasoning) {
+    }
+
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
@@ -68,14 +72,14 @@ public final class LLMService {
         this.timeoutSeconds = cfg.getInt("request-timeout-seconds", 30);
     }
 
-    public CompletableFuture<String> chat(@NotNull List<Message> messages) {
+    public CompletableFuture<Reply> chat(@NotNull List<Message> messages) {
         return chat(messages, null);
     }
 
     /** modelOverride: per-bot model, falls back to the global one when null/blank. */
-    public CompletableFuture<String> chat(@NotNull List<Message> messages, String modelOverride) {
+    public CompletableFuture<Reply> chat(@NotNull List<Message> messages, String modelOverride) {
         String mdl = modelOverride != null && !modelOverride.isBlank() ? modelOverride.trim() : model;
-        CompletableFuture<String> future = new CompletableFuture<>();
+        CompletableFuture<Reply> future = new CompletableFuture<>();
         attempt(messages, mdl, true, 2, future);
         return future;
     }
@@ -104,7 +108,7 @@ public final class LLMService {
     }
 
     private void attempt(List<Message> messages, String mdl, boolean includeTemperature,
-                         int triesLeft, CompletableFuture<String> future) {
+                         int triesLeft, CompletableFuture<Reply> future) {
         HttpRequest request = buildRequest(messages, mdl, includeTemperature);
         http.sendAsync(request, HttpResponse.BodyHandlers.ofString())
                 .orTimeout(timeoutSeconds + 5L, TimeUnit.SECONDS)
@@ -136,11 +140,11 @@ public final class LLMService {
                         return;
                     }
                     try {
-                        String content = extractContent(resp.body());
-                        if (content == null || content.isBlank()) {
+                        Reply reply = extractReply(resp.body());
+                        if (reply == null || reply.content() == null || reply.content().isBlank()) {
                             throw new IllegalStateException("empty response");
                         }
-                        future.complete(content.trim());
+                        future.complete(new Reply(reply.content().trim(), reply.reasoning()));
                     } catch (RuntimeException e) {
                         retryOrFail(messages, mdl, includeTemperature, triesLeft, future,
                                 new RuntimeException("Unexpected AI response: " + truncate(resp.body())));
@@ -148,28 +152,33 @@ public final class LLMService {
                 });
     }
 
-    /** Pulls message.content; falls back to reasoning fields some models fill instead. */
-    private String extractContent(String raw) {
+    /** Pulls message.content + reasoning; falls back to reasoning if content is empty. */
+    private Reply extractReply(String raw) {
         JsonObject json = gson.fromJson(raw, JsonObject.class);
         JsonArray choices = json.getAsJsonArray("choices");
         if (choices == null || choices.size() == 0) return null;
         JsonObject choice = choices.get(0).getAsJsonObject();
         JsonObject msg = choice.has("message") ? choice.getAsJsonObject("message") : null;
         if (msg == null) return null;
+        String content = null;
+        String reasoning = null;
         if (msg.has("content") && !msg.get("content").isJsonNull()) {
             String c = msg.get("content").getAsString();
-            if (c != null && !c.isBlank()) return c;
+            if (c != null && !c.isBlank()) content = c;
         }
         for (String key : new String[]{"reasoning_content", "reasoning"}) {
             if (msg.has(key) && !msg.get(key).isJsonNull()) {
-                return msg.get(key).getAsString();
+                String r = msg.get(key).getAsString();
+                if (r != null && !r.isBlank()) { reasoning = r; break; }
             }
         }
-        return null;
+        if (content == null) content = reasoning;
+        if (content == null || content.isBlank()) return null;
+        return new Reply(content, reasoning);
     }
 
     private void retryOrFail(List<Message> messages, String mdl, boolean includeTemperature,
-                             int triesLeft, CompletableFuture<String> future, RuntimeException error) {
+                             int triesLeft, CompletableFuture<Reply> future, RuntimeException error) {
         if (triesLeft > 1) {
             CompletableFuture.delayedExecutor(1500, TimeUnit.MILLISECONDS)
                     .execute(() -> attempt(messages, mdl, includeTemperature, triesLeft - 1, future));

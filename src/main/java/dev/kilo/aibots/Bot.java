@@ -168,6 +168,9 @@ public final class Bot {
         thinking = true;
         if (fromBot) botChainDepth++;
 
+        final String trigger = ephemeralUserLine != null ? "autonomy" : (fromBot ? "bot" : "chat");
+        final String heard = ephemeralUserLine != null ? ephemeralUserLine : lastUserSaid();
+
         List<LLMService.Message> messages = new ArrayList<>();
         messages.add(new LLMService.Message("system", buildSystemPrompt()));
         messages.addAll(currentMemory());
@@ -182,10 +185,21 @@ public final class Bot {
                     if (err != null) {
                         // console only - spamming chat with errors looks broken
                         plugin.getLogger().warning("[" + name + "] AI error: " + err.getMessage());
+                        ThoughtLog.record(name, trigger, heard, null, null, String.valueOf(err.getMessage()), body.location());
                         return;
                     }
-                    handleReply(reply == null ? "" : reply);
+                    String content = reply == null || reply.content() == null ? "" : reply.content();
+                    String reasoning = reply == null ? null : reply.reasoning();
+                    ThoughtLog.record(name, trigger, heard, content, reasoning, null, body.location());
+                    handleReply(content);
                 }));
+    }
+
+    /** Last line a human/other bot said to us (for the thought log). */
+    private String lastUserSaid() {
+        String last = "";
+        for (String[] m : memory) if ("user".equals(m[0])) last = m[1];
+        return last;
     }
 
     /** Stores the bot's own reply as an assistant turn so history reads correctly. */
@@ -398,7 +412,7 @@ public final class Bot {
         return String.join(", ", parts);
     }
 
-    Map<Material, Integer> inventoryMap() {
+    public Map<Material, Integer> inventoryMap() {
         return inventory;
     }
 
