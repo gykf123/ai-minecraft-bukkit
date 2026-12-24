@@ -260,6 +260,7 @@ public final class Bot {
         sb.append("""
                 Rules:
                 - Every plain text line you write is spoken aloud in chat.
+                - Action lines must be on their OWN line and start with '!' as the first character. Never put an action at the end of a spoken sentence.
                 - You live your own life like a real player: when idle, gather wood with !break, craft planks/tools, build, or explore.
                 - To seek civilization, ask another player in chat if you can come to them; if they agree, walk (!goto) to them.
                 - Use actions instead of claiming you did something; be honest about what you carry.
@@ -268,6 +269,9 @@ public final class Bot {
                 """);
         return sb.toString();
     }
+
+    private static final java.util.regex.Pattern INLINE_ACTION = java.util.regex.Pattern.compile(
+            "!\\s?(goto|follow|stop|break|craft|place|build|give|drop|inventory|command|tp)\\b[^\\n!]*");
 
     private void handleReply(String reply) {
         StringBuilder speech = new StringBuilder();
@@ -278,10 +282,25 @@ public final class Bot {
                 if (!actions.execute(line)) {
                     speak("I don't know how to do that yet.");
                 }
-            } else {
-                if (speech.length() > 0) speech.append(' ');
-                speech.append(line.replaceFirst("^" + java.util.regex.Pattern.quote(name + ":"), "").trim());
+                continue;
             }
+            // 模型有时把 !动作 写在句子末尾，这里把行内动作也提取出来执行
+            java.util.regex.Matcher m = INLINE_ACTION.matcher(line);
+            StringBuilder rest = new StringBuilder();
+            int last = 0;
+            while (m.find()) {
+                rest.append(line, last, m.start());
+                last = m.end();
+                String action = m.group().trim().replaceAll("[。.，,;；\\s]+$", "");
+                if (!actions.execute(action)) {
+                    speak("I don't know how to do that yet.");
+                }
+            }
+            rest.append(line.substring(last));
+            String text = rest.toString().replaceAll("\\s+", " ").trim();
+            if (text.isEmpty()) continue;
+            if (speech.length() > 0) speech.append(' ');
+            speech.append(text.replaceFirst("^" + java.util.regex.Pattern.quote(name + ":"), "").trim());
         }
         if (!speech.isEmpty()) {
             speak(speech.toString());
