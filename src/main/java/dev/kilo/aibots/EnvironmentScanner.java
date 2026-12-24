@@ -28,11 +28,13 @@ final class EnvironmentScanner {
         Map<String, Integer> counts = new LinkedHashMap<>();
         String treeDir = null;
         int waterDir = -1;
-        int r = 6;
+        // Matches the bot's actual reach (Actions.breakInReach: +-4 horizontally, dy -1..3)
+        // so the AI isn't told "wood logs" it cannot touch.
+        int r = 4;
 
-        for (int dx = -r; dx <= r; dx += 2) {
-            for (int dz = -r; dz <= r; dz += 2) {
-                for (int dy = -2; dy <= 3; dy++) {
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dy = -1; dy <= 3; dy++) {
                     Material t = w.getBlockAt(loc.getBlockX() + dx, loc.getBlockY() + dy, loc.getBlockZ() + dz).getType();
                     if (t.isAir()) continue;
                     counts.merge(categorize(t), 1, Integer::sum);

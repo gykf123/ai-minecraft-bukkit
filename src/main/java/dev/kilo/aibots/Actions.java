@@ -8,7 +8,9 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.EnumMap;
 import java.util.Locale;
@@ -169,6 +171,16 @@ final class Actions {
             bot.speak("I don't know what a " + parts[1] + " is.");
             return;
         }
+        int broken = breakInReach(wanted, max, survival);
+        if (broken == 0) {
+            walkToAndBreak(wanted, max, survival);
+        } else {
+            bot.speak("Broke " + broken + "x " + pretty(wanted) + ". Inventory: " + bot.inventorySummary());
+        }
+    }
+
+    /** Breaks matching blocks within the bot's immediate reach (the original 9x9x5 box). */
+    private int breakInReach(Material wanted, int max, boolean survival) {
         Location base = bot.body().location();
         World w = base.getWorld();
         int broken = 0;
@@ -187,11 +199,90 @@ final class Actions {
                 }
             }
         }
-        if (broken == 0) {
-            bot.speak("No " + pretty(wanted) + " within reach - I'd have to walk closer.");
-        } else {
-            bot.speak("Broke " + broken + "x " + pretty(wanted) + ". Inventory: " + bot.inventorySummary());
+        return broken;
+    }
+
+    /**
+     * Nothing in reach: find the closest matching block within 16 blocks, walk to a
+     * standable spot beside it, then break it. Keeps the bot from standing still and
+     * repeating "!break" forever when the tree is just a couple of blocks away.
+     */
+    private void walkToAndBreak(Material wanted, int max, boolean survival) {
+        Location base = bot.body().location();
+        World w = base.getWorld();
+        int R = 16;
+        Block best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int dy = -3; dy <= 4; dy++) {
+            for (int dx = -R; dx <= R; dx++) {
+                for (int dz = -R; dz <= R; dz++) {
+                    Block b = w.getBlockAt(base.getBlockX() + dx, base.getBlockY() + dy, base.getBlockZ() + dz);
+                    if (b.getType() != wanted) continue;
+                    double d = dx * dx + dz * dz + dy * dy * 4.0;
+                    if (d < bestD) { bestD = d; best = b; }
+                }
+            }
         }
+        if (best == null) {
+            bot.speak("No " + pretty(wanted) + " anywhere nearby - I'd have to explore further.");
+            return;
+        }
+        Location stand = standSpotBeside(best, w);
+        if (stand == null) {
+            bot.speak("I see " + pretty(wanted) + " but can't find a spot to stand next to it.");
+            return;
+        }
+        final Location standLoc = stand;
+        final Material target = wanted;
+        bot.speak("No " + pretty(wanted) + " within reach - walking over to it.");
+        bot.walker().walkTo(standLoc);
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
+        if (plugin == null) return;
+        new BukkitRunnable() {
+            int ticks = 0;
+
+            @Override
+            public void run() {
+                ticks += 5;
+                if (ticks > 600) {
+                    cancel();
+                    return;
+                }
+                Location cur = bot.body().location();
+                double d = cur.distance(standLoc);
+                if (d < 3.2) {
+                    cancel();
+                    int broke = breakInReach(target, max, survival);
+                    if (broke > 0) {
+                        bot.speak("Broke " + broke + "x " + pretty(target) + ". Inventory: " + bot.inventorySummary());
+                    } else {
+                        bot.speak("Reached the " + pretty(target) + " but couldn't break it.");
+                    }
+                    return;
+                }
+                if (!bot.walker().isBusy()) {
+                    cancel();
+                    bot.speak("I couldn't find a way to the " + pretty(target) + ".");
+                }
+            }
+        }.runTaskTimer(plugin, 5L, 5L);
+    }
+
+    /** Finds a free spot adjacent to the block where the bot can stand. */
+    private static Location standSpotBeside(Block b, World w) {
+        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] d : dirs) {
+            int x = b.getX() + d[0], z = b.getZ() + d[1];
+            for (int fy = b.getY() + 1; fy >= b.getY() - 2; fy--) {
+                Material feet = w.getBlockAt(x, fy, z).getType();
+                Material head = w.getBlockAt(x, fy + 1, z).getType();
+                Material ground = w.getBlockAt(x, fy - 1, z).getType();
+                if (!feet.isSolid() && !head.isSolid() && ground.isSolid()) {
+                    return new Location(w, x + 0.5, fy, z + 0.5);
+                }
+            }
+        }
+        return null;
     }
 
     /** Builds a tiny shelter ring out of whatever blocks the bot carries. */
