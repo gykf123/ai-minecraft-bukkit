@@ -139,7 +139,7 @@ public final class BotManager {
         Location spawnLoc = Bukkit.getWorlds().get(0).getSpawnLocation();
         remove(name);
         resolveAndSpawn(name, spawnLoc, settings, skin, fresh -> {
-            if (fresh != null) fresh.speak("I'm back!");
+            if (fresh != null) fresh.speak("我回来啦！");
             else plugin.getLogger().warning("[" + name + "] respawn failed - spawn manually with /aibot spawn");
         });
     }

@@ -224,7 +224,7 @@ public final class Bot {
         String env = EnvironmentScanner.describe(body.bukkit());
         StringBuilder prompt = new StringBuilder("[system] You have free time right now. Your surroundings:\n")
                 .append(env)
-                .append("\nDecide what to do next, like a real player would: gather resources (!break), craft (!craft), build (!build), or explore (!goto random coords). ")
+                .append("\nDecide what to do next, like a real player would: go mining (!mine 12 / !break stone / !break coal_ore / !break iron_ore), gather resources (!break), craft (!craft), build (!build), or explore (!goto random coords). ")
                 .append("You may also just start a chat with someone by mentioning their name. ");
         boolean hasOthers = plugin.botManager().botNamesExcluding(name) != "(none)";
         if (hasOthers) prompt.append("Another bot is online - you can talk to them too. ");
@@ -263,6 +263,7 @@ public final class Bot {
                 !craft <item> [count]                     craft items from what you carry
                 !place [item]                             place a block you carry
                 !build                                    build a tiny shelter out of blocks you carry
+                !mine [depth]                             dig a vertical shaft down depth blocks (default 12) and pocket stone/ores
                 !give <player> <item> [count]
                 !drop <item>
                 !inventory                                list your inventory in chat
@@ -278,14 +279,16 @@ public final class Bot {
                 - You live your own life like a real player: when idle, gather wood with !break, craft planks/tools, build, or explore.
                 - To seek civilization, ask another player in chat if you can come to them; if they agree, walk (!goto) to them.
                 - Use actions instead of claiming you did something; be honest about what you carry.
-                - Keep each spoken line under ~15 words, casual gamer tone.
+                - IMPORTANT: ALWAYS speak in Simplified Chinese (简体中文) in every chat line. Never write English chat lines.
+                - Mine early and often: once you have a pickaxe and a few logs, use !mine 12 (or !break coal_ore / iron_ore / stone) to dig down and gather stone, coal, iron and diamonds. Do not spend all your time chopping trees or rebuilding shelters.
+                - Keep each spoken line short (~20 Chinese characters), casual gamer tone.
                 - Older messages are just context: never repeat things you already said, and only respond to the NEWEST message.
                 """);
         return sb.toString();
     }
 
     private static final java.util.regex.Pattern INLINE_ACTION = java.util.regex.Pattern.compile(
-            "!\\s?(goto|follow|stop|break|craft|place|build|give|drop|inventory|command|tp)\\b[^\\n!]*");
+            "!\\s?(goto|follow|stop|break|mine|craft|place|build|give|drop|inventory|command|tp)\\b[^\\n!]*");
 
     private void handleReply(String reply) {
         StringBuilder speech = new StringBuilder();
@@ -294,7 +297,7 @@ public final class Bot {
             if (line.isEmpty()) continue;
             if (line.startsWith("!")) {
                 if (!actions.execute(line)) {
-                    speak("I don't know how to do that yet.");
+                    speak("这个动作我还不会做。");
                 }
                 continue;
             }
@@ -307,7 +310,7 @@ public final class Bot {
                 last = m.end();
                 String action = m.group().trim().replaceAll("[。.，,;；\\s]+$", "");
                 if (!actions.execute(action)) {
-                    speak("I don't know how to do that yet.");
+                    speak("这个动作我还不会做。");
                 }
             }
             rest.append(line.substring(last));
@@ -407,7 +410,7 @@ public final class Bot {
         if (inventory.isEmpty()) return "(empty)";
         List<String> parts = new ArrayList<>();
         for (var e : inventory.entrySet()) {
-            parts.add(e.getValue() + "x " + e.getKey().name().toLowerCase(Locale.ROOT));
+            parts.add(e.getValue() + " 个 " + Actions.pretty(e.getKey()));
         }
         return String.join(", ", parts);
     }
