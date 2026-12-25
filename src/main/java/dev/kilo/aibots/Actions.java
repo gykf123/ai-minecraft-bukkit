@@ -367,7 +367,7 @@ final class Actions {
 
     private boolean placeIfFree(World w, int x, int y, int z, Material m, boolean survival) {
         Block spot = w.getBlockAt(x, y, z);
-        if (!spot.getType().isAir() && !spot.getType().isLiquid()) return false;
+        if (!spot.getType().isAir()) return false;
         boolean supported = spot.getRelative(BlockFace.DOWN).getType().isSolid();
         if (!supported) {
             // Roof blocks above the doorway can rest on an adjacent wall block.
