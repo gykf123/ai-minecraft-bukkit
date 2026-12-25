@@ -185,7 +185,13 @@ final class Actions {
      * any ore exposed in the surrounding wall. The bot physically falls into
      * the hole it digs via Walker's gravity, so this is real survival mining.
      */
+    private boolean mining = false;
+
     private void mineAction(String line) {
+        if (mining) {
+            bot.speak("已经在往下挖了。");
+            return;
+        }
         String[] parts = line.trim().split("\\s+");
         int depth = 12;
         if (parts.length >= 2) {
@@ -201,32 +207,40 @@ final class Actions {
         World w = start.getWorld();
         int goalY = Math.max(w.getMinHeight() + 2, start.getBlockY() - depth);
         bot.walker().stop();
+        mining = true;
         bot.speak("开始下矿，目标 " + goalY + " 层。");
         Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
-        if (plugin == null) return;
+        if (plugin == null) {
+            mining = false;
+            return;
+        }
         new BukkitRunnable() {
             int ticks = 0;
             int blocks = 0;
             int ores = 0;
 
+            private void finish(String msg) {
+                mining = false;
+                cancel();
+                if (msg != null) bot.speak(msg);
+            }
+
             @Override
             public void run() {
                 ticks += 5;
                 if (ticks > 1800 || !bot.body().bukkit().isOnline()) {
-                    cancel();
+                    finish(null);
                     return;
                 }
                 Location cur = bot.body().location();
                 int x = cur.getBlockX(), y = cur.getBlockY(), z = cur.getBlockZ();
                 World world = cur.getWorld();
                 if (Math.hypot(cur.getX() - start.getX(), cur.getZ() - start.getZ()) > 2.5) {
-                    cancel();
-                    bot.speak("走开了，先停下挖矿。");
+                    finish("走开了，先停下挖矿。");
                     return;
                 }
                 if (y <= goalY) {
-                    cancel();
-                    bot.speak("挖到 " + y + " 层了，一共 " + blocks + " 块（含 " + ores
+                    finish("挖到 " + y + " 层了，一共 " + blocks + " 块（含 " + ores
                             + " 块矿石）。背包：" + bot.inventorySummary());
                     return;
                 }
@@ -244,14 +258,18 @@ final class Actions {
                 Block below = world.getBlockAt(x, y - 1, z);
                 Material bm = below.getType();
                 if (bm == Material.BEDROCK || bm == Material.WATER || bm == Material.LAVA) {
-                    cancel();
-                    bot.speak("脚下碰到" + pretty(bm) + "，先停一下。");
+                    finish("脚下碰到" + pretty(bm) + "，先停一下。");
                     return;
                 }
-                if (bm.isAir()) return; // 等重力把自己带下去
+                if (bm.isAir()) {
+                    // 假人的 onGround 反射在 Paper 26.3 上不生效，主动向下物理移动一格
+                    bot.body().move(0, -1.0, 0);
+                    return;
+                }
                 breakIntoInventory(below, survival);
                 bot.swingBodyHand();
                 blocks++;
+                bot.body().move(0, -1.0, 0);
             }
         }.runTaskTimer(plugin, 5L, 5L);
     }
