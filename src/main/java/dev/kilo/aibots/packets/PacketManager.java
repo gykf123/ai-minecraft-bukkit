@@ -114,7 +114,13 @@ public final class PacketManager implements Listener {
             List<PlayerInfoData> dataAsList = new ArrayList<>();
             dataAsList.add(new PlayerInfoData(wgp, 30,
                     EnumWrappers.NativeGameMode.SURVIVAL, null));
-            packet.getPlayerInfoDataLists().write(1, dataAsList);
+            // ProtocolLib 5.5 (1.20.2+) only has one player-info data list (index 0);
+            // older builds kept two lists (index 1 was ADD_PLAYER).
+            try {
+                packet.getPlayerInfoDataLists().write(0, dataAsList);
+            } catch (ArrayIndexOutOfBoundsException legacy) {
+                packet.getPlayerInfoDataLists().write(1, dataAsList);
+            }
             protocol.sendServerPacket(viewer, packet);
         } catch (Throwable t) {
             if (!loggedPacketError) {
