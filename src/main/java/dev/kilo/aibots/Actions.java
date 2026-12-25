@@ -325,25 +325,28 @@ final class Actions {
             @Override
             public void run() {
                 ticks += 5;
-                if (ticks > 600) { cancel(); return; }
                 Location cur = bot.body().location();
-                if (cur.distance(target) < 2.5) {
-                    cancel();
-                    Material mat = bot.firstPlaceable();
-                    if (mat == null) {
-                        bot.speak("I got there but ran out of blocks to build with.");
-                        return;
-                    }
-                    int n = tryBuildShelter(w, target.getBlockX(), target.getBlockY(), target.getBlockZ(), mat);
-                    bot.speak(n > 0
-                            ? "Built a little shelter (" + n + " blocks). Inventory: " + bot.inventorySummary()
-                            : "I can't build here - no space or nothing to build with.");
+                double horiz = Math.hypot(cur.getX() - target.getX(), cur.getZ() - target.getZ());
+                // Reach check is horizontal only: a small height difference between the
+                // chosen clearing and where the bot actually stops must not block building.
+                boolean arrived = horiz < 3.5 || !bot.walker().isBusy();
+                if (!arrived && ticks < 200) return;
+                cancel();
+                int bx = arrived ? target.getBlockX() : cur.getBlockX();
+                int bz = arrived ? target.getBlockZ() : cur.getBlockZ();
+                int by = arrived ? target.getBlockY() : cur.getBlockY();
+                Material mat = bot.firstPlaceable();
+                if (mat == null) {
+                    bot.speak("I got there but ran out of blocks to build with.");
                     return;
                 }
-                if (!bot.walker().isBusy()) {
-                    cancel();
-                    bot.speak("I couldn't find a way to the flat spot to build on.");
+                int n = tryBuildShelter(w, bx, by, bz, mat);
+                if (n == 0 && !arrived) {
+                    n = tryBuildShelter(w, cur.getBlockX(), cur.getBlockY(), cur.getBlockZ(), mat);
                 }
+                bot.speak(n > 0
+                        ? "Built a little shelter (" + n + " blocks). Inventory: " + bot.inventorySummary()
+                        : "I can't build here - no space or nothing to build with.");
             }
         }.runTaskTimer(plugin, 5L, 5L);
     }
@@ -420,8 +423,8 @@ final class Actions {
     }
 
     private static int flatSurfaceY(World w, int cx, int cz, int refY) {
-        int lo = Math.max(w.getMinHeight() + 2, refY - 3);
-        int hi = Math.min(w.getMaxHeight() - 4, refY + 3);
+        int lo = Math.max(w.getMinHeight() + 2, refY - 1);
+        int hi = Math.min(w.getMaxHeight() - 4, refY + 1);
         for (int cy = lo; cy <= hi; cy++) {
             boolean ok = true;
             for (int dx = -1; dx <= 1 && ok; dx++) {
