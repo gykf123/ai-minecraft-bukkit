@@ -107,7 +107,7 @@ public final class Walker {
             Player t = org.bukkit.Bukkit.getPlayer(followTarget);
             if (t == null || !t.isOnline()) {
                 stop();
-                if (onGiveUp != null) onGiveUp.accept("lost the player I was following");
+                if (onGiveUp != null) onGiveUp.accept("跟着的人不见了");
                 return;
             }
             goal = t.getLocation();
@@ -155,7 +155,7 @@ public final class Walker {
                 repathFails++;
                 if (repathFails >= 3) {
                     stop();
-                    if (onGiveUp != null) onGiveUp.accept("I'm stuck and can't find a way through");
+                    if (onGiveUp != null) onGiveUp.accept("我卡住了，找不到路");
                     return;
                 }
                 repath();

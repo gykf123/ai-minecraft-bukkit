@@ -35,12 +35,13 @@ final class Actions {
             case "follow" -> followAction(parts);
             case "stop" -> bot.walker().stop();
             case "craft" -> craft(parts.length > 1 ? parts[1] : "", parts.length > 2 ? num(parts[2]) : 1);
-            case "mine", "break" -> breakAction(parts);
+            case "mine" -> mineAction(line);
+            case "break" -> breakAction(parts);
             case "build" -> build();
             case "place" -> place(parts.length > 1 ? parts[1] : "");
             case "give" -> give(parts);
             case "drop" -> drop(parts.length > 1 ? parts[1] : "", parts.length > 2 ? num(parts[2]) : 1);
-            case "inventory" -> bot.speak("I'm carrying: " + bot.inventorySummary());
+            case "inventory" -> bot.speak("我背包里有：" + bot.inventorySummary());
             case "tp", "teleport" -> tp(parts);
             case "command" -> command(line.substring(line.indexOf(' ') + 1));
             default -> {
@@ -62,17 +63,17 @@ final class Actions {
             } else if (parts.length == 2) {
                 Player p = Bukkit.getPlayerExact(parts[1]);
                 if (p == null) {
-                    bot.speak("I can't find anyone called " + parts[1] + " to walk to.");
+                    bot.speak("找不到叫 " + parts[1] + " 的人，走不过去。");
                     return;
                 }
                 target = p.getLocation();
             } else {
-                bot.speak("Usage: !goto <x> <z> or !goto <player>");
+                bot.speak("用法：!goto <x> <z> 或 !goto <玩家>");
                 return;
             }
             bot.walker().walkTo(target);
         } catch (NumberFormatException e) {
-            bot.speak("Those aren't coordinates I understand.");
+            bot.speak("这坐标我看不懂。");
         }
     }
 
@@ -80,17 +81,17 @@ final class Actions {
         if (parts.length < 2) return;
         Player p = Bukkit.getPlayerExact(parts[1]);
         if (p == null || !p.isOnline()) {
-            bot.speak("I can't see " + parts[1] + " right now.");
+            bot.speak("现在看不到 " + parts[1] + "。");
             return;
         }
         bot.walker().follow(p);
-        bot.speak("Following " + p.getName() + ".");
+        bot.speak("跟着 " + p.getName() + " 走。");
     }
 
     private void craft(String materialName, int count) {
         Material result = Material.matchMaterial(materialName);
         if (result == null) {
-            bot.speak("I don't know how to craft " + materialName + ".");
+            bot.speak("我不知道怎么合成 " + materialName + "。");
             return;
         }
         boolean creative = bot.settings().gamemode() == GameMode.CREATIVE;
@@ -104,19 +105,19 @@ final class Actions {
             ItemStack out = recipe.getResult().clone();
             out.setAmount(Math.min(out.getAmount() * batches, out.getMaxStackSize() * 4));
             bot.giveItem(out);
-            bot.speak("Crafted " + describe(out) + ".");
+            bot.speak("合成了 " + describe(out) + "。");
             return;
         }
         bot.speak(creative
-                ? ("Hmm, I don't know a recipe for " + pretty(result) + ".")
-                : ("I can't craft " + pretty(result) + " with what I'm carrying: " + bot.inventorySummary()));
+                ? ("嗯，不知道 " + pretty(result) + " 的配方。")
+                : ("手里的材料合不出 " + pretty(result) + "。背包：" + bot.inventorySummary()));
     }
 
     private void place(String materialName) {
         BlockFace face = bot.body().bukkit().getTargetBlockFace(5);
         Block against = bot.body().bukkit().getTargetBlockExact(5);
         if (against == null || face == null) {
-            bot.speak("Nothing in reach to place against.");
+            bot.speak("够得着的地方没有能贴着放的方块。");
             return;
         }
         Block faceBlock = against.getRelative(face);
@@ -124,22 +125,22 @@ final class Actions {
         if (mat == null || mat.isAir()) {
             mat = bot.firstPlaceable();
             if (mat == null) {
-                bot.speak("I have no blocks to place.");
+                bot.speak("我手里没有可放的方块。");
                 return;
             }
         }
         if (!faceBlock.getType().isAir()) {
-            bot.speak("No room there.");
+            bot.speak("那儿放不下。");
             return;
         }
         if (bot.settings().gamemode() != GameMode.CREATIVE && !bot.hasItem(mat, 1)) {
-            bot.speak("I don't have any " + pretty(mat) + ".");
+            bot.speak("我没有 " + pretty(mat) + "。");
             return;
         }
         bot.swingBodyHand();
         faceBlock.setType(mat);
         if (bot.settings().gamemode() != GameMode.CREATIVE) bot.removeItem(mat, 1);
-        bot.speak("Placed " + pretty(mat) + ".");
+        bot.speak("放了一块 " + pretty(mat) + "。");
     }
 
     /**
@@ -152,7 +153,7 @@ final class Actions {
         if (parts.length < 2) {
             Block target = bot.body().bukkit().getTargetBlockExact(5);
             if (target == null || target.getType().isAir()) {
-                bot.speak("There's nothing in reach to break.");
+                bot.speak("够得着的地方没东西可挖。");
                 return;
             }
             bot.swingBodyHand();
@@ -161,22 +162,109 @@ final class Actions {
             }
             Material was = target.getType();
             target.setType(Material.AIR);
-            bot.speak("Broke the " + pretty(was) + ".");
+            bot.speak("敲掉了 " + pretty(was) + "。");
             return;
         }
 
         Material wanted = matchLoose(parts[1]);
         int max = Math.min(16, parts.length > 2 ? num(parts[2]) : 1);
         if (wanted == null) {
-            bot.speak("I don't know what a " + parts[1] + " is.");
+            bot.speak("我不认识 " + parts[1] + " 是啥。");
             return;
         }
         int broken = breakInReach(wanted, max, survival);
         if (broken == 0) {
             walkToAndBreak(wanted, max, survival);
         } else {
-            bot.speak("Broke " + broken + "x " + pretty(wanted) + ". Inventory: " + bot.inventorySummary());
+            bot.speak("挖到 " + broken + " 个 " + pretty(wanted) + "。背包：" + bot.inventorySummary());
         }
+    }
+
+    /**
+     * Digs a vertical shaft down from the bot's feet, pocketing stone/ores and
+     * any ore exposed in the surrounding wall. The bot physically falls into
+     * the hole it digs via Walker's gravity, so this is real survival mining.
+     */
+    private void mineAction(String line) {
+        String[] parts = line.trim().split("\\s+");
+        int depth = 12;
+        if (parts.length >= 2) {
+            try {
+                depth = Math.max(1, Math.min(40, Integer.parseInt(parts[1])));
+            } catch (NumberFormatException e) {
+                bot.speak("深度得写数字，比如 !mine 12");
+                return;
+            }
+        }
+        boolean survival = bot.settings().gamemode() == GameMode.SURVIVAL;
+        Location start = bot.body().location();
+        World w = start.getWorld();
+        int goalY = Math.max(w.getMinHeight() + 2, start.getBlockY() - depth);
+        bot.walker().stop();
+        bot.speak("开始下矿，目标 " + goalY + " 层。");
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
+        if (plugin == null) return;
+        new BukkitRunnable() {
+            int ticks = 0;
+            int blocks = 0;
+            int ores = 0;
+
+            @Override
+            public void run() {
+                ticks += 5;
+                if (ticks > 1800 || !bot.body().bukkit().isOnline()) {
+                    cancel();
+                    return;
+                }
+                Location cur = bot.body().location();
+                int x = cur.getBlockX(), y = cur.getBlockY(), z = cur.getBlockZ();
+                World world = cur.getWorld();
+                if (Math.hypot(cur.getX() - start.getX(), cur.getZ() - start.getZ()) > 2.5) {
+                    cancel();
+                    bot.speak("走开了，先停下挖矿。");
+                    return;
+                }
+                if (y <= goalY) {
+                    cancel();
+                    bot.speak("挖到 " + y + " 层了，一共 " + blocks + " 块（含 " + ores
+                            + " 块矿石）。背包：" + bot.inventorySummary());
+                    return;
+                }
+                // 顺手挖同层侧壁露出来的矿石
+                for (int ox = -1; ox <= 1; ox++) {
+                    for (int oz = -1; oz <= 1; oz++) {
+                        if (ox == 0 && oz == 0) continue;
+                        Block b = world.getBlockAt(x + ox, y, z + oz);
+                        if (isOre(b.getType())) {
+                            breakIntoInventory(b, survival);
+                            ores++;
+                        }
+                    }
+                }
+                Block below = world.getBlockAt(x, y - 1, z);
+                Material bm = below.getType();
+                if (bm == Material.BEDROCK || bm == Material.WATER || bm == Material.LAVA) {
+                    cancel();
+                    bot.speak("脚下碰到" + pretty(bm) + "，先停一下。");
+                    return;
+                }
+                if (bm.isAir()) return; // 等重力把自己带下去
+                breakIntoInventory(below, survival);
+                bot.swingBodyHand();
+                blocks++;
+            }
+        }.runTaskTimer(plugin, 5L, 5L);
+    }
+
+    private static boolean isOre(Material m) {
+        return m.name().endsWith("_ORE");
+    }
+
+    private void breakIntoInventory(Block b, boolean survival) {
+        if (survival) {
+            for (ItemStack drop : b.getDrops()) bot.giveItem(drop);
+        }
+        b.setType(Material.AIR);
     }
 
     /** Breaks matching blocks within the bot's immediate reach (the original 9x9x5 box). */
@@ -227,17 +315,17 @@ final class Actions {
             }
         }
         if (best == null) {
-            bot.speak("No " + pretty(wanted) + " anywhere nearby - I'd have to explore further.");
+            bot.speak("附近没找到 " + pretty(wanted) + "，得再走远点看看。");
             return;
         }
         Location stand = findStandSpot(best, w, base);
         if (stand == null) {
-            bot.speak("I see " + pretty(wanted) + " but can't find a spot to stand next to it.");
+            bot.speak("看见了 " + pretty(wanted) + "，但旁边找不到能站的地方。");
             return;
         }
         final Location standLoc = stand;
         final Material target = wanted;
-        bot.speak("No " + pretty(wanted) + " within reach - walking over to it.");
+        bot.speak("够不着 " + pretty(wanted) + "，走过去挖。");
         bot.walker().walkTo(standLoc);
         Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
         if (plugin == null) return;
@@ -255,15 +343,15 @@ final class Actions {
                     int broke = breakInReachAt(cur, target, max, survival);
                     if (broke == 0) broke = breakInReachAt(standLoc, target, max, survival);
                     if (broke > 0) {
-                        bot.speak("Broke " + broke + "x " + pretty(target) + ". Inventory: " + bot.inventorySummary());
+                        bot.speak("挖到 " + broke + " 个 " + pretty(target) + "。背包：" + bot.inventorySummary());
                     } else {
-                        bot.speak("Reached the " + pretty(target) + " but couldn't break it.");
+                        bot.speak("走到 " + pretty(target) + " 旁边了，但没挖动。");
                     }
                     return;
                 }
                 if (ticks > 20 && !bot.walker().isBusy()) {
                     cancel();
-                    bot.speak("I couldn't find a way to the " + pretty(target) + ".");
+                    bot.speak("找不到通往 " + pretty(target) + " 的路。");
                 }
             }
         }.runTaskTimer(plugin, 5L, 5L);
@@ -326,7 +414,7 @@ final class Actions {
     private void build() {
         Material m = bot.firstPlaceable();
         if (m == null) {
-            bot.speak("I can't build here - no blocks to build with. Inventory: " + bot.inventorySummary());
+            bot.speak("这儿盖不了，没方块可用。背包：" + bot.inventorySummary());
             return;
         }
         Location feet = bot.body().location();
@@ -335,19 +423,19 @@ final class Actions {
 
         int direct = tryBuildShelter(w, bx, by, bz, m);
         if (direct >= 6) {
-            bot.speak("Built a little shelter (" + direct + " blocks). Inventory: " + bot.inventorySummary());
+            bot.speak("搭了个小避难所（" + direct + " 块）。背包：" + bot.inventorySummary());
             return;
         }
 
         Location target = findBuildSpot(w, bx, by, bz, 12, m);
         if (target == null) {
             bot.speak(direct > 0
-                    ? "Built a little shelter (" + direct + " blocks). Inventory: " + bot.inventorySummary()
-                    : "I can't build here - no space around me.");
+                    ? "搭了个小避难所（" + direct + " 块）。背包：" + bot.inventorySummary()
+                    : "这儿盖不了，周围没空地。");
             return;
         }
         final Location spot = target;
-        bot.speak("No room right here - walking to a better spot to build.");
+        bot.speak("这儿太挤，找块空地再盖。");
         bot.walker().walkTo(spot);
         Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
         if (plugin == null) return;
@@ -364,7 +452,7 @@ final class Actions {
                 cancel();
                 Material mat = bot.firstPlaceable();
                 if (mat == null) {
-                    bot.speak("I got there but ran out of blocks to build with.");
+                    bot.speak("到了，但方块不够盖了。");
                     return;
                 }
                 int n = tryBuildShelter(w, spot.getBlockX(), spot.getBlockY(), spot.getBlockZ(), mat);
@@ -372,8 +460,8 @@ final class Actions {
                     n += tryBuildShelter(w, cur.getBlockX(), cur.getBlockY(), cur.getBlockZ(), mat);
                 }
                 bot.speak(n > 0
-                        ? "Built a little shelter (" + n + " blocks). Inventory: " + bot.inventorySummary()
-                        : "I can't build here - no space or nothing to build with.");
+                        ? "搭了个小避难所（" + n + " 块）。背包：" + bot.inventorySummary()
+                        : "这儿盖不了，没空地或没方块。");
             }
         }.runTaskTimer(plugin, 5L, 5L);
     }
@@ -471,17 +559,17 @@ final class Actions {
         Player p = Bukkit.getPlayerExact(parts[1]);
         Material m = Material.matchMaterial(parts[2]);
         if (p == null || m == null) {
-            bot.speak("Can't find that player or item.");
+            bot.speak("找不到这个玩家或物品。");
             return;
         }
         int amount = parts.length > 3 ? num(parts[3]) : 1;
         if (bot.settings().gamemode() != GameMode.CREATIVE && !bot.hasItem(m, amount)) {
-            bot.speak("I only wish I had " + amount + "x " + pretty(m) + ". Inventory: " + bot.inventorySummary());
+            bot.speak("手里不够 " + amount + " 个 " + pretty(m) + "。背包：" + bot.inventorySummary());
             return;
         }
         if (bot.settings().gamemode() != GameMode.CREATIVE) bot.removeItem(m, amount);
         p.getInventory().addItem(new ItemStack(m, Math.min(amount, m.getMaxStackSize())));
-        bot.speak("Gave " + amount + "x " + pretty(m) + " to " + p.getName() + ".");
+        bot.speak("给了 " + p.getName() + " " + amount + " 个 " + pretty(m) + "。");
     }
 
     private void drop(String materialName, int count) {
@@ -493,12 +581,12 @@ final class Actions {
         }
         Location loc = bot.body().location().add(0, 1, 0);
         bot.body().bukkit().getWorld().dropItemNaturally(loc, new ItemStack(m, count));
-        bot.speak("Dropped " + count + "x " + pretty(m) + ".");
+        bot.speak("丢了 " + count + " 个 " + pretty(m) + "。");
     }
 
     private void tp(String[] parts) {
         if (!bot.settings().allowCommands()) {
-            bot.speak("I'm not allowed to use commands, so no teleporting for me.");
+            bot.speak("不让我用命令，不能传送。");
             return;
         }
         if (parts.length < 2) return;
@@ -515,24 +603,24 @@ final class Actions {
                 target = new Location(cur.getWorld(), Double.parseDouble(parts[1]),
                         cur.getBlockY(), Double.parseDouble(parts[2]));
             } else {
-                bot.speak("Usage: !tp <x> <y> <z> or !tp <player>");
+                bot.speak("用法：!tp <x> <y> <z> 或 !tp <玩家>");
                 return;
             }
             bot.walker().stop();
             bot.teleport(target);
-            bot.speak("Teleported to " + target.getBlockX() + " " + target.getBlockY() + " " + target.getBlockZ() + ".");
+            bot.speak("传送到 " + target.getBlockX() + " " + target.getBlockY() + " " + target.getBlockZ() + "。");
         } catch (NumberFormatException e) {
-            bot.speak("Those aren't coordinates I understand.");
+            bot.speak("这坐标我看不懂。");
         }
     }
 
     private void command(String cmd) {
         if (!bot.settings().allowCommands()) {
-            bot.speak("I'm not allowed to run commands.");
+            bot.speak("不让我用命令。");
             return;
         }
         Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
-        bot.speak("Done.");
+        bot.speak("好了。");
     }
 
     // ---------- helpers ----------
@@ -590,8 +678,35 @@ final class Actions {
         }
     }
 
-    private String pretty(Material m) {
-        return m.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+    private static final Map<String, String> CN_NAMES = Map.ofEntries(
+            Map.entry("oak_log", "橡木原木"), Map.entry("spruce_log", "云杉原木"),
+            Map.entry("birch_log", "白桦原木"), Map.entry("dark_oak_log", "深色橡木原木"),
+            Map.entry("oak_planks", "橡木木板"), Map.entry("spruce_planks", "云杉木板"),
+            Map.entry("birch_planks", "白桦木板"), Map.entry("stick", "木棍"),
+            Map.entry("stone", "石头"), Map.entry("cobblestone", "圆石"),
+            Map.entry("dirt", "泥土"), Map.entry("grass_block", "草方块"),
+            Map.entry("coal_ore", "煤矿"), Map.entry("iron_ore", "铁矿"),
+            Map.entry("copper_ore", "铜矿"), Map.entry("gold_ore", "金矿"),
+            Map.entry("diamond_ore", "钻石矿"), Map.entry("redstone_ore", "红石矿"),
+            Map.entry("emerald_ore", "绿宝石矿"), Map.entry("lapis_ore", "青金石矿"),
+            Map.entry("coal", "煤炭"), Map.entry("raw_iron", "粗铁"),
+            Map.entry("raw_copper", "粗铜"), Map.entry("raw_gold", "粗金"),
+            Map.entry("diamond", "钻石"), Map.entry("iron_ingot", "铁锭"),
+            Map.entry("crafting_table", "工作台"), Map.entry("furnace", "熔炉"),
+            Map.entry("wooden_pickaxe", "木镐"), Map.entry("stone_pickaxe", "石镐"),
+            Map.entry("iron_pickaxe", "铁镐"), Map.entry("wooden_axe", "木斧"),
+            Map.entry("stone_axe", "石斧"), Map.entry("wooden_sword", "木剑"),
+            Map.entry("stone_sword", "石剑"), Map.entry("torch", "火把"),
+            Map.entry("sand", "沙子"), Map.entry("gravel", "沙砾"),
+            Map.entry("oak_leaves", "橡树树叶"), Map.entry("water", "水"),
+            Map.entry("lava", "岩浆"), Map.entry("bedrock", "基岩"),
+            Map.entry("apple", "苹果"), Map.entry("bread", "面包"),
+            Map.entry("raw_beef", "生牛肉"), Map.entry("cooked_beef", "熟牛肉"),
+            Map.entry("wool", "羊毛"), Map.entry("white_wool", "白色羊毛"));
+
+    static String pretty(Material m) {
+        String key = m.name().toLowerCase(Locale.ROOT);
+        return CN_NAMES.getOrDefault(key, key.replace('_', ' '));
     }
 
     private String describe(ItemStack stack) {
