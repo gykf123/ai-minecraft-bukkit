@@ -285,30 +285,155 @@ final class Actions {
         return null;
     }
 
-    /** Builds a tiny shelter ring out of whatever blocks the bot carries. */
+    /**
+     * Builds an actual 3x3 shelter (2-high walls with a doorway + roof) out of
+     * whatever blocks the bot carries. If the current spot is blocked or uneven,
+     * walk to the nearest flat clearing within 12 blocks and build there instead
+     * of repeating "!build" forever in place.
+     */
     private void build() {
+        Material m = bot.firstPlaceable();
+        if (m == null) {
+            bot.speak("I can't build here - no blocks to build with. Inventory: " + bot.inventorySummary());
+            return;
+        }
         Location feet = bot.body().location();
         World w = feet.getWorld();
-        int[][] ring = {{2, 0}, {-2, 0}, {0, 2}, {0, -2},
-                {2, 1}, {2, -1}, {-2, 1}, {-2, -1},
-                {1, 2}, {1, -2}, {-1, 2}, {-1, -2}};
-        boolean survival = bot.settings().gamemode() == GameMode.SURVIVAL;
-        int placed = 0;
-        for (int[] off : ring) {
-            for (int dy = 0; dy < 2 && placed < 14; dy++) {
-                Block spot = w.getBlockAt(feet.getBlockX() + off[0], feet.getBlockY() + dy, feet.getBlockZ() + off[1]);
-                Block ground = spot.getRelative(org.bukkit.block.BlockFace.DOWN);
-                if (!spot.getType().isAir() || !ground.getType().isSolid()) continue;
-                Material m = bot.firstPlaceable();
-                if (m == null) break;
-                bot.swingBodyHand();
-                spot.setType(m);
-                if (survival) bot.removeItem(m, 1);
-                placed++;
+        int bx = feet.getBlockX(), by = feet.getBlockY(), bz = feet.getBlockZ();
+
+        if (buildableCount(w, bx, by, bz) >= 6) {
+            int placed = tryBuildShelter(w, bx, by, bz, m);
+            if (placed > 0) {
+                bot.speak("Built a little shelter (" + placed + " blocks). Inventory: " + bot.inventorySummary());
+                return;
             }
         }
-        if (placed == 0) bot.speak("I can't build here - no space or nothing to build with.");
-        else bot.speak("Built a little shelter (" + placed + " blocks). Inventory: " + bot.inventorySummary());
+
+        Location flat = findFlatSpot(w, bx, by, bz, 12);
+        if (flat == null) {
+            bot.speak("I can't build here - no flat ground nearby and no space around me.");
+            return;
+        }
+        final Location target = flat;
+        bot.speak("No space to build right here - walking to a flat spot first.");
+        bot.walker().walkTo(target);
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
+        if (plugin == null) return;
+        new BukkitRunnable() {
+            int ticks = 0;
+
+            @Override
+            public void run() {
+                ticks += 5;
+                if (ticks > 600) { cancel(); return; }
+                Location cur = bot.body().location();
+                if (cur.distance(target) < 2.5) {
+                    cancel();
+                    Material mat = bot.firstPlaceable();
+                    if (mat == null) {
+                        bot.speak("I got there but ran out of blocks to build with.");
+                        return;
+                    }
+                    int n = tryBuildShelter(w, target.getBlockX(), target.getBlockY(), target.getBlockZ(), mat);
+                    bot.speak(n > 0
+                            ? "Built a little shelter (" + n + " blocks). Inventory: " + bot.inventorySummary()
+                            : "I can't build here - no space or nothing to build with.");
+                    return;
+                }
+                if (!bot.walker().isBusy()) {
+                    cancel();
+                    bot.speak("I couldn't find a way to the flat spot to build on.");
+                }
+            }
+        }.runTaskTimer(plugin, 5L, 5L);
+    }
+
+    /** 3x3 walls (2 tall, one doorway) + flat roof; returns the number of blocks placed. */
+    private int tryBuildShelter(World w, int cx, int cy, int cz, Material m) {
+        boolean survival = bot.settings().gamemode() == GameMode.SURVIVAL;
+        int[][] ring = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+        int placed = 0;
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int[] off : ring) {
+                if (dy == 1 && off[0] == 0 && off[1] == 1) continue; // doorway
+                if (placeIfFree(w, cx + off[0], cy + dy, cz + off[1], m, survival)) placed++;
+            }
+        }
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++)
+                if (placeIfFree(w, cx + dx, cy + 2, cz + dz, m, survival)) placed++;
+        return placed;
+    }
+
+    private boolean placeIfFree(World w, int x, int y, int z, Material m, boolean survival) {
+        Block spot = w.getBlockAt(x, y, z);
+        if (!spot.getType().isAir() && !spot.getType().isLiquid()) return false;
+        boolean supported = spot.getRelative(BlockFace.DOWN).getType().isSolid();
+        if (!supported) {
+            // Roof blocks above the doorway can rest on an adjacent wall block.
+            for (BlockFace f : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
+                if (spot.getRelative(f).getType().isSolid()) { supported = true; break; }
+            }
+        }
+        if (!supported) return false;
+        bot.swingBodyHand();
+        spot.setType(m);
+        if (survival) bot.removeItem(m, 1);
+        return true;
+    }
+
+    /** How many shelter slots are currently free around the given center. */
+    private int buildableCount(World w, int cx, int cy, int cz) {
+        int[][] ring = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
+        int n = 0;
+        for (int dy = 0; dy <= 1; dy++) {
+            for (int[] off : ring) {
+                if (dy == 1 && off[0] == 0 && off[1] == 1) continue;
+                Block spot = w.getBlockAt(cx + off[0], cy + dy, cz + off[1]);
+                if (spot.getType().isAir() && spot.getRelative(BlockFace.DOWN).getType().isSolid()) n++;
+            }
+        }
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dz = -1; dz <= 1; dz++) {
+                Block spot = w.getBlockAt(cx + dx, cy + 2, cz + dz);
+                if (spot.getType().isAir() && spot.getRelative(BlockFace.DOWN).getType().isSolid()) n++;
+            }
+        return n;
+    }
+
+    /** Finds the closest 3x3 flat clearing with 3 air layers above it, within R blocks. */
+    private static Location findFlatSpot(World w, int bx, int by, int bz, int R) {
+        Location best = null;
+        double bestD = Double.MAX_VALUE;
+        for (int dx = -R; dx <= R; dx++) {
+            for (int dz = -R; dz <= R; dz++) {
+                int d2 = dx * dx + dz * dz;
+                if (d2 >= bestD) continue;
+                int cx = bx + dx, cz = bz + dz;
+                int cy = flatSurfaceY(w, cx, cz, by);
+                if (cy < 0) continue;
+                best = new Location(w, cx + 0.5, cy, cz + 0.5);
+                bestD = d2;
+            }
+        }
+        return best;
+    }
+
+    private static int flatSurfaceY(World w, int cx, int cz, int refY) {
+        int lo = Math.max(w.getMinHeight() + 2, refY - 3);
+        int hi = Math.min(w.getMaxHeight() - 4, refY + 3);
+        for (int cy = lo; cy <= hi; cy++) {
+            boolean ok = true;
+            for (int dx = -1; dx <= 1 && ok; dx++) {
+                for (int dz = -1; dz <= 1 && ok; dz++) {
+                    if (!w.getBlockAt(cx + dx, cy - 1, cz + dz).getType().isSolid()) { ok = false; break; }
+                    for (int dy = 0; dy <= 2; dy++)
+                        if (w.getBlockAt(cx + dx, cy + dy, cz + dz).getType().isSolid()) { ok = false; break; }
+                }
+            }
+            if (ok) return cy;
+        }
+        return -1;
     }
 
     /** Loose name matching: "log" matches OAK_LOG/SPRUCE_LOG/etc. */
