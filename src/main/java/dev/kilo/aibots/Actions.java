@@ -286,10 +286,10 @@ final class Actions {
     }
 
     /**
-     * Builds an actual 3x3 shelter (2-high walls with a doorway + roof) out of
-     * whatever blocks the bot carries. If the current spot is blocked or uneven,
-     * walk to the nearest flat clearing within 12 blocks and build there instead
-     * of repeating "!build" forever in place.
+     * Builds a 3x3 shelter (2-high walls with a doorway + roof) out of carried blocks.
+     * Works on uneven / forested terrain by treating leaves as clearable and allowing
+     * per-column ground heights; if the current spot has no room, walk to the closest
+     * buildable clearing within 12 blocks and build there instead of idling on "!build".
      */
     private void build() {
         Material m = bot.firstPlaceable();
@@ -301,22 +301,22 @@ final class Actions {
         World w = feet.getWorld();
         int bx = feet.getBlockX(), by = feet.getBlockY(), bz = feet.getBlockZ();
 
-        if (buildableCount(w, bx, by, bz) >= 6) {
-            int placed = tryBuildShelter(w, bx, by, bz, m);
-            if (placed > 0) {
-                bot.speak("Built a little shelter (" + placed + " blocks). Inventory: " + bot.inventorySummary());
-                return;
-            }
-        }
-
-        Location flat = findFlatSpot(w, bx, by, bz, 12);
-        if (flat == null) {
-            bot.speak("I can't build here - no flat ground nearby and no space around me.");
+        int direct = tryBuildShelter(w, bx, by, bz, m);
+        if (direct >= 6) {
+            bot.speak("Built a little shelter (" + direct + " blocks). Inventory: " + bot.inventorySummary());
             return;
         }
-        final Location target = flat;
-        bot.speak("No space to build right here - walking to a flat spot first.");
-        bot.walker().walkTo(target);
+
+        Location target = findBuildSpot(w, bx, by, bz, 12, m);
+        if (target == null) {
+            bot.speak(direct > 0
+                    ? "Built a little shelter (" + direct + " blocks). Inventory: " + bot.inventorySummary()
+                    : "I can't build here - no space around me.");
+            return;
+        }
+        final Location spot = target;
+        bot.speak("No room right here - walking to a better spot to build.");
+        bot.walker().walkTo(spot);
         Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
         if (plugin == null) return;
         new BukkitRunnable() {
@@ -326,23 +326,18 @@ final class Actions {
             public void run() {
                 ticks += 5;
                 Location cur = bot.body().location();
-                double horiz = Math.hypot(cur.getX() - target.getX(), cur.getZ() - target.getZ());
-                // Reach check is horizontal only: a small height difference between the
-                // chosen clearing and where the bot actually stops must not block building.
+                double horiz = Math.hypot(cur.getX() - spot.getX(), cur.getZ() - spot.getZ());
                 boolean arrived = horiz < 3.5 || !bot.walker().isBusy();
                 if (!arrived && ticks < 200) return;
                 cancel();
-                int bx = arrived ? target.getBlockX() : cur.getBlockX();
-                int bz = arrived ? target.getBlockZ() : cur.getBlockZ();
-                int by = arrived ? target.getBlockY() : cur.getBlockY();
                 Material mat = bot.firstPlaceable();
                 if (mat == null) {
                     bot.speak("I got there but ran out of blocks to build with.");
                     return;
                 }
-                int n = tryBuildShelter(w, bx, by, bz, mat);
-                if (n == 0 && !arrived) {
-                    n = tryBuildShelter(w, cur.getBlockX(), cur.getBlockY(), cur.getBlockZ(), mat);
+                int n = tryBuildShelter(w, spot.getBlockX(), spot.getBlockY(), spot.getBlockZ(), mat);
+                if (n < 6) {
+                    n += tryBuildShelter(w, cur.getBlockX(), cur.getBlockY(), cur.getBlockZ(), mat);
                 }
                 bot.speak(n > 0
                         ? "Built a little shelter (" + n + " blocks). Inventory: " + bot.inventorySummary()
@@ -370,14 +365,10 @@ final class Actions {
 
     private boolean placeIfFree(World w, int x, int y, int z, Material m, boolean survival) {
         Block spot = w.getBlockAt(x, y, z);
-        if (!spot.getType().isAir()) return false;
-        boolean supported = spot.getRelative(BlockFace.DOWN).getType().isSolid();
-        if (!supported) {
-            // Roof blocks above the doorway can rest on an adjacent wall block.
-            for (BlockFace f : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST}) {
-                if (spot.getRelative(f).getType().isSolid()) { supported = true; break; }
-            }
-        }
+        Material cur = spot.getType();
+        // Air or leaves/tall grass are clearable; solid blocks are not overwritten.
+        if (!cur.isAir() && !cur.name().endsWith("_LEAVES") && !cur.name().endsWith("_GRASS")) return false;
+        boolean supported = hasSupport(spot);
         if (!supported) return false;
         bot.swingBodyHand();
         spot.setType(m);
@@ -385,58 +376,51 @@ final class Actions {
         return true;
     }
 
-    /** How many shelter slots are currently free around the given center. */
-    private int buildableCount(World w, int cx, int cy, int cz) {
-        int[][] ring = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
-        int n = 0;
-        for (int dy = 0; dy <= 1; dy++) {
-            for (int[] off : ring) {
-                if (dy == 1 && off[0] == 0 && off[1] == 1) continue;
-                Block spot = w.getBlockAt(cx + off[0], cy + dy, cz + off[1]);
-                if (spot.getType().isAir() && spot.getRelative(BlockFace.DOWN).getType().isSolid()) n++;
-            }
-        }
-        for (int dx = -1; dx <= 1; dx++)
-            for (int dz = -1; dz <= 1; dz++) {
-                Block spot = w.getBlockAt(cx + dx, cy + 2, cz + dz);
-                if (spot.getType().isAir() && spot.getRelative(BlockFace.DOWN).getType().isSolid()) n++;
-            }
-        return n;
+    /** A block can be placed if ground is solid within 2 blocks below or a neighbour is solid. */
+    private static boolean hasSupport(Block spot) {
+        for (int d = 1; d <= 2; d++)
+            if (spot.getRelative(BlockFace.DOWN, d).getType().isSolid()) return true;
+        for (BlockFace f : new BlockFace[]{BlockFace.NORTH, BlockFace.SOUTH, BlockFace.EAST, BlockFace.WEST})
+            if (spot.getRelative(f).getType().isSolid()) return true;
+        return false;
     }
 
-    /** Finds the closest 3x3 flat clearing with 3 air layers above it, within R blocks. */
-    private static Location findFlatSpot(World w, int bx, int by, int bz, int R) {
+    /** Finds the nearest center with >= 8 placeable shelter slots, scanning small height offsets. */
+    private static Location findBuildSpot(World w, int bx, int by, int bz, int R, Material m) {
         Location best = null;
         double bestD = Double.MAX_VALUE;
+        int[][] ring = {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}, {1, 1}};
         for (int dx = -R; dx <= R; dx++) {
             for (int dz = -R; dz <= R; dz++) {
                 int d2 = dx * dx + dz * dz;
                 if (d2 >= bestD) continue;
                 int cx = bx + dx, cz = bz + dz;
-                int cy = flatSurfaceY(w, cx, cz, by);
-                if (cy < 0) continue;
-                best = new Location(w, cx + 0.5, cy, cz + 0.5);
-                bestD = d2;
+                for (int cy = Math.max(w.getMinHeight() + 2, by - 2);
+                     cy <= Math.min(w.getMaxHeight() - 4, by + 2); cy++) {
+                    int n = 0;
+                    for (int dy = 0; dy <= 1; dy++)
+                        for (int[] off : ring) {
+                            if (dy == 1 && off[0] == 0 && off[1] == 1) continue;
+                            if (canPlace(w, cx + off[0], cy + dy, cz + off[1])) n++;
+                        }
+                    for (int ox = -1; ox <= 1; ox++)
+                        for (int oz = -1; oz <= 1; oz++)
+                            if (canPlace(w, cx + ox, cy + 2, cz + oz)) n++;
+                    if (n >= 8) {
+                        best = new Location(w, cx + 0.5, cy, cz + 0.5);
+                        bestD = d2;
+                        break;
+                    }
+                }
             }
         }
         return best;
     }
 
-    private static int flatSurfaceY(World w, int cx, int cz, int refY) {
-        int lo = Math.max(w.getMinHeight() + 2, refY - 1);
-        int hi = Math.min(w.getMaxHeight() - 4, refY + 1);
-        for (int cy = lo; cy <= hi; cy++) {
-            boolean ok = true;
-            for (int dx = -1; dx <= 1 && ok; dx++) {
-                for (int dz = -1; dz <= 1 && ok; dz++) {
-                    if (!w.getBlockAt(cx + dx, cy - 1, cz + dz).getType().isSolid()) { ok = false; break; }
-                    for (int dy = 0; dy <= 2; dy++)
-                        if (w.getBlockAt(cx + dx, cy + dy, cz + dz).getType().isSolid()) { ok = false; break; }
-                }
-            }
-            if (ok) return cy;
-        }
-        return -1;
+    private static boolean canPlace(World w, int x, int y, int z) {
+        Material t = w.getBlockAt(x, y, z).getType();
+        return (t.isAir() || t.name().endsWith("_LEAVES") || t.name().endsWith("_GRASS"))
+                && hasSupport(w.getBlockAt(x, y, z));
     }
 
     /** Loose name matching: "log" matches OAK_LOG/SPRUCE_LOG/etc. */
