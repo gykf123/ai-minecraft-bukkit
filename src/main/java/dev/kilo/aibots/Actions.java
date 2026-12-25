@@ -227,7 +227,7 @@ final class Actions {
             bot.speak("No " + pretty(wanted) + " anywhere nearby - I'd have to explore further.");
             return;
         }
-        Location stand = standSpotBeside(best, w);
+        Location stand = findStandSpot(best, w, base);
         if (stand == null) {
             bot.speak("I see " + pretty(wanted) + " but can't find a spot to stand next to it.");
             return;
@@ -244,13 +244,10 @@ final class Actions {
             @Override
             public void run() {
                 ticks += 5;
-                if (ticks > 600) {
-                    cancel();
-                    return;
-                }
                 Location cur = bot.body().location();
-                double d = cur.distance(standLoc);
-                if (d < 3.2) {
+                double horiz = Math.hypot(cur.getX() - standLoc.getX(), cur.getZ() - standLoc.getZ());
+                boolean arrived = horiz < 1.8 && Math.abs(cur.getY() - standLoc.getY()) < 2.5;
+                if (arrived || ticks > 300) {
                     cancel();
                     int broke = breakInReach(target, max, survival);
                     if (broke > 0) {
@@ -260,7 +257,7 @@ final class Actions {
                     }
                     return;
                 }
-                if (!bot.walker().isBusy()) {
+                if (ticks > 20 && !bot.walker().isBusy()) {
                     cancel();
                     bot.speak("I couldn't find a way to the " + pretty(target) + ".");
                 }
@@ -268,21 +265,51 @@ final class Actions {
         }.runTaskTimer(plugin, 5L, 5L);
     }
 
-    /** Finds a free spot adjacent to the block where the bot can stand. */
-    private static Location standSpotBeside(Block b, World w) {
-        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        for (int[] d : dirs) {
-            int x = b.getX() + d[0], z = b.getZ() + d[1];
-            for (int fy = b.getY() + 1; fy >= b.getY() - 2; fy--) {
-                Material feet = w.getBlockAt(x, fy, z).getType();
-                Material head = w.getBlockAt(x, fy + 1, z).getType();
-                Material ground = w.getBlockAt(x, fy - 1, z).getType();
-                if (!feet.isSolid() && !head.isSolid() && ground.isSolid()) {
-                    return new Location(w, x + 0.5, fy, z + 0.5);
+    /**
+     * Finds any standable spot from which {@link #breakInReach} can reach the target.
+     * The old version only tried the 4 orthogonally adjacent columns with a solid floor
+     * right underneath, so trees on slopes or inside leaf canopies made the bot repeat
+     * "can't find a spot to stand next to it" forever without ever getting a log.
+     */
+    private static Location findStandSpot(Block target, World w, Location from) {
+        int tx = target.getX(), ty = target.getY(), tz = target.getZ();
+        Location best = null;
+        double bestScore = Double.MAX_VALUE;
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                for (int fy = ty - 3; fy <= ty + 1; fy++) {
+                    int x = tx + dx, z = tz + dz;
+                    if (x == tx && z == tz && fy == ty) continue; // never stand inside the log
+                    int relY = ty - fy; // target height relative to feet
+                    if (relY < -1 || relY > 3) continue; // must lie in breakInReach's dy -1..3 box
+                    if (!walkable(w, x, fy, z)) continue;
+                    boolean supported = isSupport(w.getBlockAt(x, fy - 1, z).getType());
+                    double distFrom = Math.hypot(x + 0.5 - from.getX(), z + 0.5 - from.getZ())
+                            + Math.abs(fy - from.getY()) * 0.5;
+                    double score = distFrom + Math.hypot(dx, dz) * 0.4 + (supported ? 0 : 12);
+                    if (score < bestScore) {
+                        bestScore = score;
+                        best = new Location(w, x + 0.5, fy, z + 0.5);
+                    }
                 }
             }
         }
-        return null;
+        return best;
+    }
+
+    /** Leaves and tall grass are clearable for the bot, not solid walls. */
+    private static boolean passable(Material m) {
+        return !m.isSolid() || m.name().endsWith("_LEAVES") || m.name().endsWith("_GRASS");
+    }
+
+    private static boolean walkable(World w, int x, int y, int z) {
+        return passable(w.getBlockAt(x, y, z).getType())
+                && passable(w.getBlockAt(x, y + 1, z).getType())
+                && passable(w.getBlockAt(x, y + 2, z).getType());
+    }
+
+    private static boolean isSupport(Material m) {
+        return m.isSolid() && !m.name().endsWith("_LEAVES") && !m.name().endsWith("_GRASS");
     }
 
     /**
