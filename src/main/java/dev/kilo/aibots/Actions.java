@@ -181,7 +181,10 @@ final class Actions {
 
     /** Breaks matching blocks within the bot's immediate reach (the original 9x9x5 box). */
     private int breakInReach(Material wanted, int max, boolean survival) {
-        Location base = bot.body().location();
+        return breakInReachAt(bot.body().location(), wanted, max, survival);
+    }
+
+    private int breakInReachAt(Location base, Material wanted, int max, boolean survival) {
         World w = base.getWorld();
         int broken = 0;
         outer:
@@ -246,10 +249,11 @@ final class Actions {
                 ticks += 5;
                 Location cur = bot.body().location();
                 double horiz = Math.hypot(cur.getX() - standLoc.getX(), cur.getZ() - standLoc.getZ());
-                boolean arrived = horiz < 1.8 && Math.abs(cur.getY() - standLoc.getY()) < 2.5;
+                boolean arrived = horiz < 1.2 && Math.abs(cur.getY() - standLoc.getY()) < 2.5;
                 if (arrived || ticks > 300) {
                     cancel();
-                    int broke = breakInReach(target, max, survival);
+                    int broke = breakInReachAt(cur, target, max, survival);
+                    if (broke == 0) broke = breakInReachAt(standLoc, target, max, survival);
                     if (broke > 0) {
                         bot.speak("Broke " + broke + "x " + pretty(target) + ". Inventory: " + bot.inventorySummary());
                     } else {
@@ -286,7 +290,8 @@ final class Actions {
                     boolean supported = isSupport(w.getBlockAt(x, fy - 1, z).getType());
                     double distFrom = Math.hypot(x + 0.5 - from.getX(), z + 0.5 - from.getZ())
                             + Math.abs(fy - from.getY()) * 0.5;
-                    double score = distFrom + Math.hypot(dx, dz) * 0.4 + (supported ? 0 : 12);
+                    // Strongly prefer hugging the trunk so small walking overshoot stays in reach
+                    double score = distFrom + Math.hypot(dx, dz) * 3.0 + (supported ? 0 : 12);
                     if (score < bestScore) {
                         bestScore = score;
                         best = new Location(w, x + 0.5, fy, z + 0.5);
