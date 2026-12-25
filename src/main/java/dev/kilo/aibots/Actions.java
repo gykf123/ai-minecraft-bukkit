@@ -262,16 +262,24 @@ final class Actions {
                     return;
                 }
                 if (bm.isAir()) {
-                    // 假人的 onGround 反射在 Paper 26.3 上不生效，主动向下物理移动一格
-                    bot.body().move(0, -1.0, 0);
+                    descendOne(cur, world, x, y, z);
                     return;
                 }
                 breakIntoInventory(below, survival);
                 bot.swingBodyHand();
                 blocks++;
-                bot.body().move(0, -1.0, 0);
+                descendOne(cur, world, x, y, z);
             }
         }.runTaskTimer(plugin, 5L, 5L);
+    }
+
+    /**
+     * 逐格下沉：Paper 26.3 上假人的 onGround 反射失效，直接 move(0,-1,0) 会带出
+     * 向下速度变成自由落体，来不及逐格挖；用 teleport 清零速度、稳稳下一格。
+     */
+    private void descendOne(Location cur, World world, int x, int y, int z) {
+        bot.body().bukkit().teleport(new Location(world, x + 0.5, y - 1, z + 0.5,
+                cur.getYaw(), cur.getPitch()));
     }
 
     private static boolean isOre(Material m) {
