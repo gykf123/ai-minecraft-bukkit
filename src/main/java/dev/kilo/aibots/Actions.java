@@ -36,6 +36,7 @@ final class Actions {
             case "stop" -> bot.walker().stop();
             case "craft" -> craft(parts.length > 1 ? parts[1] : "", parts.length > 2 ? num(parts[2]) : 1);
             case "mine" -> mineAction(line);
+            case "up" -> upAction(parts);
             case "break" -> breakAction(parts);
             case "build" -> build();
             case "place" -> place(parts.length > 1 ? parts[1] : "");
@@ -218,11 +219,59 @@ final class Actions {
             int ticks = 0;
             int blocks = 0;
             int ores = 0;
+            boolean tunneling = false;
+            int tunnelSteps = 0;
+            int tunnelDir = 0;
+            final int[][] DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
             private void finish(String msg) {
                 mining = false;
                 cancel();
                 if (msg != null) bot.speak(msg);
+            }
+
+            /** 到底/撞基岩后转为横向平巷挖矿：沿一个方向平挖 8 格，扫四周矿石 */
+            private void tunnelStep(Location cur, World world, int x, int y, int z) {
+                if (tunnelSteps == 0) {
+                    tunnelDir = (int) (Math.abs(cur.getYaw()) / 90) % 4;
+                }
+                if (tunnelSteps >= 8) {
+                    finish("横着挖了 " + tunnelSteps + " 格矿道，一共 " + blocks + " 块（含 " + ores
+                            + " 块矿石）。背包：" + bot.inventorySummary()
+                            + " 挖到底了，别再往下 !mine，想上去用 !up。");
+                    return;
+                }
+                int dx = DIRS[tunnelDir][0], dz = DIRS[tunnelDir][1];
+                int nx = x + dx, nz = z + dz;
+                // 扫前方及上下左右露出来的矿石
+                for (int oy = -1; oy <= 1; oy++) {
+                    for (int o = -1; o <= 1; o++) {
+                        Block b = world.getBlockAt(nx + (o * dz), y + oy, nz + (o * dx));
+                        if (isOre(b.getType())) {
+                            breakIntoInventory(b, survival);
+                            ores++;
+                        }
+                    }
+                }
+                Block front = world.getBlockAt(nx, y, nz);
+                Material fm = front.getType();
+                if (fm == Material.BEDROCK || fm == Material.WATER || fm == Material.LAVA) {
+                    finish("矿道前方碰到" + pretty(fm) + "，收工。一共 " + blocks + " 块（含 "
+                            + ores + " 块矿石）。背包：" + bot.inventorySummary());
+                    return;
+                }
+                if (fm.isAir()) {
+                    bot.body().bukkit().teleport(new Location(world, nx + 0.5, y, nz + 0.5,
+                            cur.getYaw(), cur.getPitch()));
+                    tunnelSteps++;
+                    return;
+                }
+                breakIntoInventory(front, survival);
+                bot.swingBodyHand();
+                blocks++;
+                bot.body().bukkit().teleport(new Location(world, nx + 0.5, y, nz + 0.5,
+                        cur.getYaw(), cur.getPitch()));
+                tunnelSteps++;
             }
 
             @Override
@@ -235,13 +284,17 @@ final class Actions {
                 Location cur = bot.body().location();
                 int x = cur.getBlockX(), y = cur.getBlockY(), z = cur.getBlockZ();
                 World world = cur.getWorld();
-                if (Math.hypot(cur.getX() - start.getX(), cur.getZ() - start.getZ()) > 2.5) {
+                if (!tunneling && Math.hypot(cur.getX() - start.getX(), cur.getZ() - start.getZ()) > 2.5) {
                     finish("走开了，先停下挖矿。");
                     return;
                 }
+                if (tunneling) {
+                    tunnelStep(cur, world, x, y, z);
+                    return;
+                }
                 if (y <= goalY) {
-                    finish("挖到 " + y + " 层了，一共 " + blocks + " 块（含 " + ores
-                            + " 块矿石）。背包：" + bot.inventorySummary());
+                    tunneling = true;
+                    bot.speak("到目标层了，横着挖条矿道找矿。");
                     return;
                 }
                 // 顺手挖同层侧壁露出来的矿石
@@ -258,7 +311,9 @@ final class Actions {
                 Block below = world.getBlockAt(x, y - 1, z);
                 Material bm = below.getType();
                 if (bm == Material.BEDROCK || bm == Material.WATER || bm == Material.LAVA) {
-                    finish("脚下碰到" + pretty(bm) + "，先停一下。");
+                    // 到底了不傻停，改为横向平巷找矿，避免反复 !mine 撞基岩死循环
+                    tunneling = true;
+                    bot.speak("脚下碰到" + pretty(bm) + "，改横着挖条矿道找矿。");
                     return;
                 }
                 if (bm.isAir()) {
@@ -280,6 +335,84 @@ final class Actions {
     private void descendOne(Location cur, World world, int x, int y, int z) {
         bot.body().bukkit().teleport(new Location(world, x + 0.5, y - 1, z + 0.5,
                 cur.getYaw(), cur.getPitch()));
+    }
+
+    private boolean climbing = false;
+
+    /** !up [格数]：竖直往上爬，挖掉头顶、脚下垫方块，从矿井回到地表。 */
+    private void upAction(String[] parts) {
+        if (climbing || mining) {
+            bot.speak("正在挖矿或往上爬，等一下。");
+            return;
+        }
+        int steps = 40;
+        if (parts.length >= 2) {
+            try {
+                steps = Math.max(1, Math.min(80, Integer.parseInt(parts[1])));
+            } catch (NumberFormatException e) {
+                bot.speak("高度得写数字，比如 !up 40");
+                return;
+            }
+        }
+        boolean survival = bot.settings().gamemode() == GameMode.SURVIVAL;
+        Location start = bot.body().location();
+        World world = start.getWorld();
+        int goalY = Math.min(world.getMaxHeight() - 3, start.getBlockY() + steps);
+        bot.walker().stop();
+        climbing = true;
+        bot.speak("往上爬，目标 " + goalY + " 层。");
+        Plugin plugin = Bukkit.getPluginManager().getPlugin("AIBots");
+        if (plugin == null) {
+            climbing = false;
+            return;
+        }
+        new BukkitRunnable() {
+            int ticks = 0;
+            int climbed = 0;
+
+            private void finish(String msg) {
+                climbing = false;
+                cancel();
+                if (msg != null) bot.speak(msg);
+            }
+
+            @Override
+            public void run() {
+                ticks += 5;
+                if (ticks > 900 || !bot.body().bukkit().isOnline()) {
+                    finish(null);
+                    return;
+                }
+                Location cur = bot.body().location();
+                int x = cur.getBlockX(), y = cur.getBlockY(), z = cur.getBlockZ();
+                World w = cur.getWorld();
+                if (y >= goalY) {
+                    finish("爬到 " + y + " 层了，上来啦。背包：" + bot.inventorySummary());
+                    return;
+                }
+                Block above = w.getBlockAt(x, y + 1, z);
+                Material am = above.getType();
+                if (am == Material.BEDROCK) {
+                    finish("头顶是基岩，换个位置再 !up。");
+                    return;
+                }
+                if (!am.isAir()) {
+                    breakIntoInventory(above, survival);
+                    bot.swingBodyHand();
+                }
+                Block below = w.getBlockAt(x, y - 1, z);
+                if (below.getType().isAir()) {
+                    Material pad = bot.firstPlaceable();
+                    if (pad != null) {
+                        below.setType(pad);
+                        if (survival) bot.removeItem(pad, 1);
+                    }
+                }
+                bot.body().bukkit().teleport(new Location(w, x + 0.5, y + 1, z + 0.5,
+                        cur.getYaw(), cur.getPitch()));
+                climbed++;
+            }
+        }.runTaskTimer(plugin, 5L, 5L);
     }
 
     private static boolean isOre(Material m) {
