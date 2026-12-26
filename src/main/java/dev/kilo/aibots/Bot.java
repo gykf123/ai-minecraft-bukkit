@@ -263,7 +263,8 @@ public final class Bot {
                 !craft <item> [count]                     craft items from what you carry
                 !place [item]                             place a block you carry
                 !build                                    build a tiny shelter out of blocks you carry
-                !mine [depth]                             dig a vertical shaft down depth blocks (default 12) and pocket stone/ores
+                !mine [depth]                             dig a vertical shaft down depth blocks (default 12), then a horizontal tunnel for stone/ores; stops at bedrock
+                !up [steps]                               climb up steps blocks (default 40) to get back to the surface from a mine
                 !give <player> <item> [count]
                 !drop <item>
                 !inventory                                list your inventory in chat
@@ -281,6 +282,7 @@ public final class Bot {
                 - Use actions instead of claiming you did something; be honest about what you carry.
                 - IMPORTANT: ALWAYS speak in Simplified Chinese (简体中文) in every chat line. Never write English chat lines.
                 - Mine early and often: once you have a pickaxe and a few logs, use !mine 12 (or !break coal_ore / iron_ore / stone) to dig down and gather stone, coal, iron and diamonds. Do not spend all your time chopping trees or rebuilding shelters.
+                - NEVER repeat !mine when it says you hit bedrock / reached the bottom - it already dug a horizontal tunnel. Use !up 60 to climb back to the surface before !goto a player.
                 - Keep each spoken line short (~20 Chinese characters), casual gamer tone.
                 - Older messages are just context: never repeat things you already said, and only respond to the NEWEST message.
                 """);
@@ -288,7 +290,7 @@ public final class Bot {
     }
 
     private static final java.util.regex.Pattern INLINE_ACTION = java.util.regex.Pattern.compile(
-            "!\\s?(goto|follow|stop|break|mine|craft|place|build|give|drop|inventory|command|tp)\\b[^\\n!]*");
+            "!\\s?(goto|follow|stop|break|mine|up|craft|place|build|give|drop|inventory|command|tp)\\b[^\\n!]*");
 
     private void handleReply(String reply) {
         StringBuilder speech = new StringBuilder();
